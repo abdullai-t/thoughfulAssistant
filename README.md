@@ -60,7 +60,7 @@ The installer is:
 
 - `release/InterviewOverlay-<version>-win-x64.exe`
 
-Drag the overlay by its header, status bar, privacy row, or the Settings title. Buttons, fields, and the scrolling answer stay put so you can click and select text. Transparent areas outside the panel still pass clicks through. The window follows the pointer from the main process, because a CSS drag region does not move a transparent frameless window on Windows.
+While capture protection is on, the pointer passes through the overlay until you press the interact shortcut (Ctrl+Shift+I on Windows). The cursor stays an arrow, including over buttons and text fields. Drag, typing, and buttons work after that shortcut. Without the native audio addon, Windows recording uses the microphone and system-audio loopback; if that fails, Get Answer still uses the screen.
 
 Windows shortcuts use Ctrl and Alt. They are not the macOS symbols. Bare Escape stays inside the chat field and Settings (it is not a global hotkey). Ctrl+Alt+Arrow is not used, because Windows and many graphics drivers reserve it for rotating the display.
 
@@ -71,7 +71,7 @@ Windows shortcuts use Ctrl and Alt. They are not the macOS symbols. Bare Escape 
 | Get answer from screen | Ctrl+Shift+A |
 | Capture screen | Ctrl+Shift+S |
 | Toggle recording | Ctrl+Shift+R |
-| Toggle click-through | Ctrl+Shift+I |
+| Use the overlay / let the pointer pass through | Ctrl+Shift+I |
 | Stop answer | Ctrl+Shift+X |
 | New conversation | Ctrl+Shift+N |
 | Scroll up / down | Ctrl+Shift+Up / Down |

@@ -21,6 +21,7 @@ export class WindowManager extends EventEmitter {
   private protectionState: WindowState['contentProtection'] = 'unavailable';
   private isFullPassthrough = false;
   private visibilityRevision = 0;
+  private interactOverride = false;
   private dragging = false;
   private dragOrigin: { cursorX: number; cursorY: number; winX: number; winY: number } | null = null;
   private dragTimer: ReturnType<typeof setInterval> | null = null;
@@ -74,7 +75,7 @@ export class WindowManager extends EventEmitter {
 
     // Start in smart hit-test mode: preload toggles setIgnoreMouseEvents
     // dynamically based on whether mouse is over a UI element or transparent area
-    this.setFullPassthrough(config.clickThrough ?? false);
+    if (!this.protectionRequested) this.setFullPassthrough(config.clickThrough ?? false);
     this.setPosition(config.x, config.y);
     this.mainWindow.on('show', () => {
       this.keepOffTaskbar();
@@ -116,6 +117,7 @@ export class WindowManager extends EventEmitter {
         else nativeAddon.removeStealthMode(hwnd);
       }
       if (process.platform === 'win32') this.mainWindow.setSkipTaskbar?.(enabled);
+      this.syncStealthPointer(enabled);
       // Electron 33 has the setter but no getter. Successful submission still
       // only means "requested", never verified exclusion by a capture app.
       const getter = (this.mainWindow as BrowserWindow & { isContentProtected?: () => boolean }).isContentProtected;
@@ -248,6 +250,8 @@ export class WindowManager extends EventEmitter {
   }
 
   async withoutOverlay<T>(take: () => Promise<T>): Promise<T> {
+    // Hiding the window makes Windows cancel desktopCapturer. Move it off-screen instead.
+    if (process.platform === 'win32') return this.withoutOverlayOffScreen(take);
     const win = this.mainWindow;
     const visible = win?.isVisible();
     const revision = this.visibilityRevision;
@@ -262,8 +266,36 @@ export class WindowManager extends EventEmitter {
     }
   }
 
+  private async withoutOverlayOffScreen<T>(take: () => Promise<T>): Promise<T> {
+    const win = this.mainWindow;
+    if (!win || win.isDestroyed() || !win.isVisible()) return take();
+    const [x, y] = win.getPosition();
+    const revision = this.visibilityRevision;
+    win.setPosition(x, y + 10000);
+    try {
+      await new Promise(resolve => setTimeout(resolve, 180));
+      return await take();
+    } finally {
+      if (!win.isDestroyed() && revision === this.visibilityRevision) win.setPosition(x, y);
+    }
+  }
+
   toggleInteractMode(): void {
-    this.setFullPassthrough(!this.isFullPassthrough);
+    const nextPassthrough = !this.isFullPassthrough;
+    if (this.protectionRequested) this.interactOverride = !nextPassthrough;
+    this.setFullPassthrough(nextPassthrough);
+  }
+
+  /** Capture protection hides the window from recording, so the pointer must not give it away. */
+  private syncStealthPointer(enabled: boolean): void {
+    if (!enabled) {
+      if (this.interactOverride || this.isFullPassthrough) {
+        this.interactOverride = false;
+        this.setFullPassthrough(false);
+      }
+      return;
+    }
+    if (!this.interactOverride) this.setFullPassthrough(true);
   }
 
   isFullPassthroughEnabled(): boolean {

@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - cursor/windows-build-348f
+      - cursor/anthropic-error-detail-348f
 
 permissions:
   contents: read

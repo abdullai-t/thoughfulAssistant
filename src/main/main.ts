@@ -12,6 +12,8 @@ import { MacAudioCapture } from '../services/audio/mac-audio-capture';
 import { OcrManager } from '../services/ocr/ocr-manager';
 import { ConfigStore } from '../services/config/config-store';
 import { acceleratorFor } from '../shared/controls';
+import { WindowsMediaCapture } from '../services/audio/windows-media-capture';
+import { installWindowsDisplayMedia } from './windows-display-media';
 
 // Disable Chromium's WGC (Windows Graphics Capture) — it conflicts with
 // SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE). Chromium falls back to
@@ -57,6 +59,7 @@ function loadEnvFile(): void {
 }
 
 async function createApp(): Promise<void> {
+  installWindowsDisplayMedia();
   // Load .env file (process.env keys won't override existing env vars)
   loadEnvFile();
 
@@ -110,7 +113,11 @@ async function createApp(): Promise<void> {
   aiManager = new AiManager();
 
   const nativeAddon = windowManager.getNativeAddon();
-  audioManager = new AudioManager(process.platform === 'darwin' ? new MacAudioCapture() : nativeAddon || {
+  const windowsAudio = process.platform === 'win32' && !nativeAddon?.startCapture
+    ? new WindowsMediaCapture(() => windowManager.getWindow())
+    : null;
+  windowsAudio?.attach();
+  audioManager = new AudioManager(process.platform === 'darwin' ? new MacAudioCapture() : nativeAddon?.startCapture ? nativeAddon : windowsAudio || {
     startCapture: () => false,
     stopCapture: () => false,
     isCapturing: () => false
@@ -378,7 +385,17 @@ async function handleHotkeyAction(action: string, mainWindow: BrowserWindow): Pr
       const vision = usesScreen && await aiManager.supportsImages();
       if (revision !== answerRevision) return;
       if (action === 'askAi') {
-        await ocrManager.captureWithOcrPromise({ replace: true, recognize: !vision });
+        try {
+          await ocrManager.captureWithOcrPromise({ replace: true, recognize: !vision });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (ocrManager.getCaptureCount() === 0) {
+            screenStatus(false, message);
+            mainWindow.webContents.send('ai:error', message);
+            return;
+          }
+          screenStatus(false, 'Using the screen already captured.');
+        }
       } else if (usesScreen && !vision) await ocrManager.ensureTextForCaptures();
       if (revision !== answerRevision) return;
       const captures = ocrManager.getAllCaptures();
@@ -458,13 +475,20 @@ async function handleHotkeyAction(action: string, mainWindow: BrowserWindow): Pr
         trayManager.setRecordingState(false);
       } else {
         const cfg = configStore.getAll();
-        await audioManager.start(cfg.ai.openaiKey, cfg.audio.transcriptionMode, {
-          deepgramKey: cfg.audio.deepgramKey,
-          groqKey: cfg.audio.groqKey,
-          googleSttKey: cfg.audio.googleSttKey,
-          googleProjectId: cfg.audio.googleProjectId
-        }, cfg.audio);
-        trayManager.setRecordingState(audioManager.isActive());
+        try {
+          await audioManager.start(cfg.ai.openaiKey, cfg.audio.transcriptionMode, {
+            deepgramKey: cfg.audio.deepgramKey,
+            groqKey: cfg.audio.groqKey,
+            googleSttKey: cfg.audio.googleSttKey,
+            googleProjectId: cfg.audio.googleProjectId
+          }, cfg.audio);
+          trayManager.setRecordingState(audioManager.isActive());
+        } catch (error) {
+          // Recording is optional. A failure must not cancel an in-flight screen answer.
+          const message = error instanceof Error ? error.message : String(error);
+          trayManager.setRecordingState(false);
+          mainWindow.webContents.send('audio:error', message);
+        }
       }
       mainWindow.webContents.send('hotkey:action', 'toggleRecording');
       break;

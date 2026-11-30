@@ -11,6 +11,19 @@ export interface CapturedScreen {
   displayId: string;
 }
 
+export function pickScreenSource<T extends { display_id?: string; thumbnail?: { isEmpty?: () => boolean } }>(
+  sources: T[],
+  displayId?: string
+): T | undefined {
+  const usable = sources.filter(source => !source.thumbnail?.isEmpty?.());
+  const pool = usable.length ? usable : sources;
+  if (displayId) {
+    const match = pool.find(source => source.display_id && source.display_id === displayId);
+    if (match) return match;
+  }
+  return pool[0];
+}
+
 export function listDisplays() {
   return screen.getAllDisplays().map((display, index) => ({
     id: String(display.id),
@@ -37,13 +50,19 @@ export async function captureScreen(displayId = 'cursor', options: { allowPermis
   } catch (error) {
     const status = getScreenPermissionStatus();
     if (status === 'needs-approval' || status === 'restricted') throw new ScreenPermissionError(status === 'restricted');
+    const message = error instanceof Error ? error.message : String(error);
+    if (process.platform === 'win32') {
+      throw new Error(`Windows could not capture the display (${message}). Allow screen capture and try again. Audio is not required.`);
+    }
     throw error;
   }
   // Fail closed if permission was revoked while capture was in flight.
   await ensureScreenPermission(false);
-  const source = sources.find(item => item.display_id === String(display.id));
+  const source = pickScreenSource(sources, String(display.id));
   if (!source || source.thumbnail.isEmpty()) {
-    throw new Error('No screen image is available. Check Screen & System Audio Recording permission and restart the app.');
+    throw new Error(process.platform === 'win32'
+      ? 'Windows did not return a display image. Screen answers need a display capture; audio is not required.'
+      : 'No screen image is available. Check Screen & System Audio Recording permission and restart the app.');
   }
   const thumbnail = source.thumbnail;
   const size = thumbnail.getSize();

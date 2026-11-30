@@ -122,6 +122,15 @@ const { WindowManager } = load('src/main/window-manager.ts', {
 });
 const manager = new WindowManager();
 const win = manager.createOverlayWindow({ x: 100, y: 100, width: 500, height: 600, opacity: 0.85 });
+assert.equal(win.ignoring, true, 'capture protection starts with the pointer passing through');
+manager.toggleInteractMode();
+assert.equal(win.ignoring, false, 'interact shortcut makes the overlay clickable');
+manager.toggleInteractMode();
+assert.equal(win.ignoring, true);
+manager.setContentProtection(false);
+assert.equal(win.ignoring, false, 'turning protection off restores normal pointer behavior');
+manager.setContentProtection(true);
+assert.equal(win.ignoring, true);
 assert.equal(win.options.show, false);
 assert.equal(win.options.type, undefined);
 assert.equal(win.options.skipTaskbar, true);
@@ -258,4 +267,12 @@ console.log('PASS: Windows Ctrl/Alt accelerators, reserved chords refused, Escap
   await manager.withoutOverlay(async () => {});
   assert.equal(win.visible, false, 'Already-hidden overlay stays hidden');
   console.log('PASS: own-capture exclusion, restore after failure, manual Hide and hidden state respected');
+  const [beforeX, beforeY] = windowsWin.getPosition();
+  await windowsManager.withoutOverlay(async () => {
+    assert.equal(windowsWin.visible, true, 'Windows capture must not hide the window');
+    assert.equal(windowsWin.getPosition()[1], beforeY + 10000);
+  });
+  assert.equal(windowsWin.getPosition()[0], beforeX);
+  assert.equal(windowsWin.getPosition()[1], beforeY);
+  console.log('PASS: Windows screen capture moves the overlay off-screen instead of cancelling it');
 })().catch(error => { console.error(error); process.exitCode = 1; });
