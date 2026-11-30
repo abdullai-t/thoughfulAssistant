@@ -6,6 +6,7 @@ import { useHotkeys } from './hooks/useHotkeys';
 import { useIpcEvent } from './hooks/useIpc';
 import { defaultHotkeys, type ShortcutBinding, type WindowState } from '../shared/controls';
 import type { AudioState, AudioLevel, ScreenState } from '../shared/media';
+import { installWindowsAudio } from './windows-audio';
 
 const App: React.FC = () => {
   const [interviewMode, setInterviewMode] = useState('general');
@@ -64,6 +65,12 @@ const App: React.FC = () => {
     else if (event.command === 'enter') setExtraContext(prev => prev + '\n');
   }, []));
   useEffect(() => { void window.electronAPI.setExtraContext(extraContext); }, [extraContext]);
+  useEffect(() => installWindowsAudio(window.electronAPI), []);
+  useEffect(() => {
+    const stealth = windowState?.contentProtection === 'requested';
+    document.body.classList.toggle('stealth-cursor', !!stealth);
+    return () => document.body.classList.remove('stealth-cursor');
+  }, [windowState?.contentProtection]);
   useEffect(() => {
     document.body.classList.toggle('full-passthrough', isPassthrough);
     return () => document.body.classList.remove('full-passthrough');
@@ -130,7 +137,11 @@ const App: React.FC = () => {
         void window.electronAPI.setFocusable(false);
         void window.electronAPI.getConfig('ai').then(ai => setInterviewMode(ai.interviewMode));
       }} />
-      {isPassthrough && <div className="interact-mode-badge">CLICK-THROUGH · {hotkeys.toggleInteract.label} to interact</div>}
+      {isPassthrough && <div className="interact-mode-badge">
+        {windowState?.contentProtection === 'requested'
+          ? `Pointer passes through · ${hotkeys.toggleInteract.label} to use the overlay`
+          : `CLICK-THROUGH · ${hotkeys.toggleInteract.label} to interact`}
+      </div>}
     </>
   );
 };

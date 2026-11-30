@@ -60,6 +60,10 @@ declare global {
       onTypingEvent: (callback: (event: any) => void) => () => void;
       onTypingMode: (callback: (active: boolean) => void) => () => void;
       onExtraContextClear: (callback: () => void) => () => void;
+      onWindowsAudioStart: (callback: (request: { microphone: boolean; systemAudio: boolean }) => void) => () => void;
+      onWindowsAudioStop: (callback: () => void) => () => void;
+      windowsAudioChunk: (chunk: { source: 'mic' | 'system'; sampleRate: number; pcm: Uint8Array }) => void;
+      windowsAudioReady: (result: { ok: boolean; message?: string }) => void;
     };
   }
 }

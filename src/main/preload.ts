@@ -138,6 +138,22 @@ const electronAPI = {
     const handler = () => callback();
     ipcRenderer.on('extra-context:clear', handler);
     return () => ipcRenderer.removeListener('extra-context:clear', handler);
+  },
+  onWindowsAudioStart: (callback: (request: { microphone: boolean; systemAudio: boolean }) => void) => {
+    const handler = (_event: unknown, request: { microphone: boolean; systemAudio: boolean }) => callback(request);
+    ipcRenderer.on('windows-audio:start', handler);
+    return () => ipcRenderer.removeListener('windows-audio:start', handler);
+  },
+  onWindowsAudioStop: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('windows-audio:stop', handler);
+    return () => ipcRenderer.removeListener('windows-audio:stop', handler);
+  },
+  windowsAudioChunk: (chunk: { source: 'mic' | 'system'; sampleRate: number; pcm: Uint8Array }) => {
+    ipcRenderer.send('windows-audio:chunk', chunk);
+  },
+  windowsAudioReady: (result: { ok: boolean; message?: string }) => {
+    ipcRenderer.send('windows-audio:ready', result);
   }
 };
 

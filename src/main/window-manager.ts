@@ -21,6 +21,7 @@ export class WindowManager extends EventEmitter {
   private protectionState: WindowState['contentProtection'] = 'unavailable';
   private isFullPassthrough = false;
   private visibilityRevision = 0;
+  private interactOverride = false;
   private dragging = false;
   private dragOrigin: { cursorX: number; cursorY: number; winX: number; winY: number } | null = null;
   private dragTimer: ReturnType<typeof setInterval> | null = null;
@@ -45,6 +46,9 @@ export class WindowManager extends EventEmitter {
       transparent: true,
       frame: false,
       alwaysOnTop: true,
+      // Windows: toolbar + skipTaskbar is the tool-window style (no taskbar, no Alt+Tab).
+      // macOS keeps the default window type; the Dock is hidden separately.
+      ...(process.platform === 'win32' ? { type: 'toolbar' as const } : {}),
       skipTaskbar: true,
       resizable: true,
       hasShadow: false,
@@ -71,18 +75,23 @@ export class WindowManager extends EventEmitter {
 
     // Start in smart hit-test mode: preload toggles setIgnoreMouseEvents
     // dynamically based on whether mouse is over a UI element or transparent area
-    this.setFullPassthrough(config.clickThrough ?? false);
+    if (!this.protectionRequested) this.setFullPassthrough(config.clickThrough ?? false);
     this.setPosition(config.x, config.y);
-    this.mainWindow.on('show', () => this.emitState());
+    this.mainWindow.on('show', () => {
+      this.keepOffTaskbar();
+      this.emitState();
+    });
     this.mainWindow.on('hide', () => {
       this.setFocusableForInput(false);
       this.emitState();
     });
+    this.mainWindow.on('focus', () => this.keepOffTaskbar());
     this.mainWindow.once('ready-to-show', () => this.stealthShow());
 
-    // Reapply the user's requested protection state on restore.
+    // Windows puts the taskbar button back after restore. Re-apply stealth.
     this.mainWindow.on('restore', () => {
       this.reapplyDisplayAffinity();
+      this.keepOffTaskbar();
     });
 
     this.mainWindow.on('closed', () => {
@@ -107,6 +116,8 @@ export class WindowManager extends EventEmitter {
         if (enabled) nativeAddon.applyStealthMode(hwnd);
         else nativeAddon.removeStealthMode(hwnd);
       }
+      if (process.platform === 'win32') this.mainWindow.setSkipTaskbar?.(enabled);
+      this.syncStealthPointer(enabled);
       // Electron 33 has the setter but no getter. Successful submission still
       // only means "requested", never verified exclusion by a capture app.
       const getter = (this.mainWindow as BrowserWindow & { isContentProtected?: () => boolean }).isContentProtected;
@@ -180,7 +191,32 @@ export class WindowManager extends EventEmitter {
       if (this.isFullPassthrough) this.setFullPassthrough(false);
       this.mainWindow.focus();
     } else if (this.mainWindow.isFocused()) this.mainWindow.blur();
+    // Focusing a window makes Windows add a taskbar button again.
+    this.keepOffTaskbar();
     console.log(`[window] Focusable for input: ${enable}`);
+  }
+
+  /**
+   * Windows recreates the taskbar button on show, restore, and focus.
+   * Settings lives in this same window, so one re-apply covers it.
+   * macOS Dock visibility stays on app.dock.hide and is not touched here.
+   */
+  private keepOffTaskbar(): void {
+    if (process.platform !== 'win32' || !this.protectionRequested) return;
+    const wins = typeof BrowserWindow.getAllWindows === 'function'
+      ? BrowserWindow.getAllWindows()
+      : (this.mainWindow ? [this.mainWindow] : []);
+    const apply = () => {
+      for (const win of wins) {
+        if (!win || win.isDestroyed()) continue;
+        win.setSkipTaskbar?.(true);
+        if (!nativeAddon?.applyToolWindowStyle) continue;
+        try { nativeAddon.applyToolWindowStyle(win.getNativeWindowHandle()); } catch { /* addon is optional */ }
+      }
+    };
+    apply();
+    setTimeout(apply, 0);
+    setTimeout(apply, 50);
   }
 
   /**
@@ -192,7 +228,10 @@ export class WindowManager extends EventEmitter {
     this.visibilityRevision++;
 
     this.reapplyDisplayAffinity();
+    this.keepOffTaskbar();
+    // hide(), not minimize(): minimize puts a window on the taskbar.
     this.mainWindow.showInactive();
+    this.keepOffTaskbar();
   }
 
   toggleVisibility(): void {
@@ -211,6 +250,8 @@ export class WindowManager extends EventEmitter {
   }
 
   async withoutOverlay<T>(take: () => Promise<T>): Promise<T> {
+    // Hiding the window makes Windows cancel desktopCapturer. Move it off-screen instead.
+    if (process.platform === 'win32') return this.withoutOverlayOffScreen(take);
     const win = this.mainWindow;
     const visible = win?.isVisible();
     const revision = this.visibilityRevision;
@@ -225,8 +266,36 @@ export class WindowManager extends EventEmitter {
     }
   }
 
+  private async withoutOverlayOffScreen<T>(take: () => Promise<T>): Promise<T> {
+    const win = this.mainWindow;
+    if (!win || win.isDestroyed() || !win.isVisible()) return take();
+    const [x, y] = win.getPosition();
+    const revision = this.visibilityRevision;
+    win.setPosition(x, y + 10000);
+    try {
+      await new Promise(resolve => setTimeout(resolve, 180));
+      return await take();
+    } finally {
+      if (!win.isDestroyed() && revision === this.visibilityRevision) win.setPosition(x, y);
+    }
+  }
+
   toggleInteractMode(): void {
-    this.setFullPassthrough(!this.isFullPassthrough);
+    const nextPassthrough = !this.isFullPassthrough;
+    if (this.protectionRequested) this.interactOverride = !nextPassthrough;
+    this.setFullPassthrough(nextPassthrough);
+  }
+
+  /** Capture protection hides the window from recording, so the pointer must not give it away. */
+  private syncStealthPointer(enabled: boolean): void {
+    if (!enabled) {
+      if (this.interactOverride || this.isFullPassthrough) {
+        this.interactOverride = false;
+        this.setFullPassthrough(false);
+      }
+      return;
+    }
+    if (!this.interactOverride) this.setFullPassthrough(true);
   }
 
   isFullPassthroughEnabled(): boolean {

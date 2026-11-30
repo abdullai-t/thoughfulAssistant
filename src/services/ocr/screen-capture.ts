@@ -1,5 +1,6 @@
 import { desktopCapturer, screen } from 'electron';
 import { ensureScreenPermission, getScreenPermissionStatus, ScreenPermissionError } from './screen-permission';
+import { visionJpeg, visionPixelSize } from '../ai/vision-image';
 
 export interface CapturedScreen {
   imageDataUrl: string;
@@ -8,6 +9,19 @@ export interface CapturedScreen {
   height: number;
   timestamp: number;
   displayId: string;
+}
+
+export function pickScreenSource<T extends { display_id?: string; thumbnail?: { isEmpty?: () => boolean } }>(
+  sources: T[],
+  displayId?: string
+): T | undefined {
+  const usable = sources.filter(source => !source.thumbnail?.isEmpty?.());
+  const pool = usable.length ? usable : sources;
+  if (displayId) {
+    const match = pool.find(source => source.display_id && source.display_id === displayId);
+    if (match) return match;
+  }
+  return pool[0];
 }
 
 export function listDisplays() {
@@ -23,33 +37,41 @@ export async function captureScreen(displayId = 'cursor', options: { allowPermis
     : screen.getAllDisplays().find(item => String(item.id) === displayId);
   if (!display) throw new Error('The selected display is disconnected. Choose a display in Settings.');
   await ensureScreenPermission(options.allowPermissionPrompt ?? true);
-  const ratio = Math.min(1, 2560 / (display.size.width * display.scaleFactor));
+  const thumbnailSize = visionPixelSize(
+    display.size.width * display.scaleFactor,
+    display.size.height * display.scaleFactor
+  );
   let sources;
   try {
     sources = await desktopCapturer.getSources({
       types: ['screen'],
-      thumbnailSize: {
-        width: Math.round(display.size.width * display.scaleFactor * ratio),
-        height: Math.round(display.size.height * display.scaleFactor * ratio)
-      }
+      thumbnailSize
     });
   } catch (error) {
     const status = getScreenPermissionStatus();
     if (status === 'needs-approval' || status === 'restricted') throw new ScreenPermissionError(status === 'restricted');
+    const message = error instanceof Error ? error.message : String(error);
+    if (process.platform === 'win32') {
+      throw new Error(`Windows could not capture the display (${message}). Allow screen capture and try again. Audio is not required.`);
+    }
     throw error;
   }
   // Fail closed if permission was revoked while capture was in flight.
   await ensureScreenPermission(false);
-  const source = sources.find(item => item.display_id === String(display.id));
+  const source = pickScreenSource(sources, String(display.id));
   if (!source || source.thumbnail.isEmpty()) {
-    throw new Error('No screen image is available. Check Screen & System Audio Recording permission and restart the app.');
+    throw new Error(process.platform === 'win32'
+      ? 'Windows did not return a display image. Screen answers need a display capture; audio is not required.'
+      : 'No screen image is available. Check Screen & System Audio Recording permission and restart the app.');
   }
   const thumbnail = source.thumbnail;
   const size = thumbnail.getSize();
-  const ocrImage = size.width > 1600 ? thumbnail.resize({ width: 1600 }) : thumbnail;
-  const modelImage = size.width > 1920 ? thumbnail.resize({ width: 1920 }) : thumbnail;
+  const ocrLongEdge = Math.max(size.width, size.height);
+  const ocrImage = ocrLongEdge > 1600
+    ? thumbnail.resize(visionPixelSize(size.width, size.height, 1600))
+    : thumbnail;
   return {
-    imageDataUrl: 'data:image/jpeg;base64,' + modelImage.toJPEG(85).toString('base64'),
+    imageDataUrl: 'data:image/jpeg;base64,' + visionJpeg(thumbnail).toString('base64'),
     ocrDataUrl: 'data:image/png;base64,' + ocrImage.toPNG().toString('base64'),
     width: size.width, height: size.height, timestamp: Date.now(), displayId: String(display.id)
   };

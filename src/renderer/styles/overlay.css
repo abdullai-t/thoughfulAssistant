@@ -617,6 +617,12 @@ body.full-passthrough .interact-mode-badge {
   50% { opacity: 0.6; }
 }
 
+/* Stealth must not reveal itself by swapping the pointer, I-beam, or hand cursor. */
+body.stealth-cursor,
+body.stealth-cursor * {
+  cursor: default !important;
+}
+
 /* Pass-through mode indicator */
 .interact-mode-badge {
   position: fixed;
